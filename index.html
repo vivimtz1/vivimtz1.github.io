@@ -1,0 +1,463 @@
+<!-- Juror Strike Predictor — HTML version
+     Save this file as predictor.html and open in a browser.
+     IMPORTANT: Replace `INTERCEPT` with your trained model intercept (a number)
+     and verify coefficient values below match your trained model's coefficients.
+-->
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Can you get out of jury duty?</title>
+  <style>
+    body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial; background:#0f172a; color:#e5e7eb; padding:24px; }
+    .container { max-width:900px; margin:0 auto; background:#020617; padding:24px 24px 20px; border-radius:16px; box-shadow:0 18px 40px rgba(15,23,42,0.9);} 
+    h1 { margin:0 0 8px; font-size:2.1rem; }
+    p.lead { margin:0 0 20px; color:#9ca3af }
+    .tagline { font-size:0.85rem; text-transform:uppercase; letter-spacing:0.14em; color:#6b7280; margin-bottom:4px; }
+    .question-shell { margin-top:18px; padding:18px 16px 16px; border-radius:14px; background:radial-gradient(circle at top left,#1d293b,#020617); border:1px solid #1e293b; }
+    .progress { font-size:0.9rem; color:#9ca3af; margin-bottom:4px; }
+    .progress-bar-wrap { height:6px; background:#020617; border-radius:999px; overflow:hidden; margin-bottom:10px; border:1px solid #1f2937; }
+    .progress-bar { height:100%; width:0%; background:linear-gradient(90deg,#3b82f6,#06b6d4); transition:width 0.25s ease-out; }
+    .question-text { font-size:1.1rem; margin:10px 0 12px; color:#e5e7eb; }
+    .feature-hint { display:none; }
+    .answer-buttons { display:flex; gap:10px; margin-bottom:12px; }
+    button { background:#0f172a; color:#e5e7eb; border:1px solid #1f2937; padding:10px 18px; border-radius:999px; cursor:pointer; font-weight:600; font-size:0.95rem; }
+    button.secondary { background:#0f172a; color:#e5e7eb; border:1px solid #1f2937; }
+    button.ghost { background:transparent; border:1px solid #1f2937; color:#9ca3af; }
+    #btnNext { background:#3b82f6; color:#020617; border-color:#3b82f6; }
+    button.selected { background:#3b82f6; color:#020617; border-color:#3b82f6; box-shadow:0 0 0 1px #1d4ed8; }
+    .nav-buttons { display:flex; justify-content:space-between; align-items:center; margin-top:6px; }
+    .nav-right { display:flex; gap:8px; }
+    .hint { font-size:0.8rem; color:#6b7280; margin-top:6px; }
+    .result { margin-top:20px; padding:16px; border-radius:14px; background:radial-gradient(circle at top,#111827,#020617); border:1px solid #1f2937; }
+    .bar { height:10px; background:#c7d2fe; border-radius:6px; }
+    .bar.negative { background:#fecaca; }
+    .feature-row { display:flex; justify-content:space-between; gap:12px; align-items:center; margin:6px 0; }
+    .feature-name { flex:1; font-size:14px }
+    .feature-impact { width:140px; text-align:right; font-variant-numeric:tabular-nums }
+    .odds { font-weight:600 }
+    .note { margin-top:10px; font-size:13px; color:#64748b }
+    footer { margin-top:20px; font-size:12px; color:#6b7280 }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="tagline">Interactive voir dire simulator</div>
+    <h1>Can you get out of jury duty?</h1>
+    <p class="lead">For the purpose of this simulation, imagine you are a prospective juror being questioned in a Mississippi capital murder case.</p>
+    <p class="lead">You will answer a sequence of voir dire questions drawn from a real-world investigation into how jurors were selected and dismissed. At the end, the model will estimate how likely it is that someone giving your answers would be dismissed for cause.</p>
+    <p class="lead">Remember: You are under oath to answer honestly.</p>
+
+    <div class="question-shell" id="questionShell">
+      <div class="progress" id="progressText"></div>
+      <div class="progress-bar-wrap"><div class="progress-bar" id="progressBar"></div></div>
+      <div class="question-text" id="questionText"></div>
+      <div class="feature-hint" id="featureHint"></div>
+
+      <div class="answer-buttons">
+        <button type="button" id="btnYes">Yes</button>
+        <button type="button" id="btnNo" class="secondary">No</button>
+      </div>
+
+      <div class="nav-buttons">
+        <button type="button" id="btnBack" class="ghost">Back</button>
+        <div class="nav-right">
+          <button type="button" id="btnSkip" class="ghost">Skip</button>
+          <button type="button" id="btnNext">Next</button>
+        </div>
+      </div>
+
+    </div>
+
+    <div class="result" id="result" style="display:none;">
+      <div>Estimated probability you would be <strong>dismissed for cause</strong> based on these answers:</div>
+      <div class="odds" id="probText" style="font-size:1.5rem; margin-top:4px;"></div>
+      <div id="interpretation" style="margin-top:4px; font-size:0.9rem; color:#9ca3af;"></div>
+
+      <div style="margin-top:12px">
+        <strong>Top factors from your answers</strong>
+        <div id="featureImpacts"></div>
+      </div>
+
+      <div class="note">This uses a logistic regression model: p = 1 / (1 + exp(- (intercept + ∑ xᵢ·coefᵢ))). It’s a toy simulator, not legal advice or a prediction about any real case.</div>
+    </div>
+
+    <footer>Do not rely on this tool in real legal proceedings.</footer>
+  </div>
+
+  <script>
+    const INTERCEPT = -2.3668704211815754; // from trained model
+
+    // Coefficients copied from your trained model output.
+    // Format: featureName: coefficient
+    const COEFS = {
+      other_biases: 5.664285,
+      no_death: 4.769269,
+      beliefs: 4.468672,
+      premature_verdict: 3.580142,
+      caretaker: 2.722184,
+      arrest_is_guilt: 2.671334,
+      cant_decide_evidence: 2.604567,
+      yes_cops: 2.579681,
+      premature_guilt: 2.265160,
+      moral_hardship: 1.810608,
+      job_hardship: 1.705868,
+      leans_state: 1.581905,
+      leans_ambi: 1.362663,
+      medical: 1.294100,
+      cant_decide: 1.090293,
+      cant_follow: 0.790624,
+      know_def: 0.715418,
+      no_life: 0.691975,
+      law_enforcement: 0.635725,
+      take_stand: 0.562474,
+      legally_disqualified: 0.485396,
+      death_hesitation: 0.459866,
+      leans_defense: 0.413244,
+      prior_info: 0.200672,
+      premature_innocence: 0.169984,
+      witness_state: 0.133220,
+      black: 0.089158,
+      know_vic: 0.077609,
+      female: 0.07383,
+      innocence: 0.0437,
+      no_cops: 0.027724,
+      vic_race: 0.012774,
+      communication: 0.002681,
+      civil_witness: -0.00623,
+      fam_eyewitness: -0.044999,
+      fam_crime_victim: -0.058812,
+      know_wit: -0.070389,
+      crime_victim: -0.075414,
+      eyewitness: -0.087586,
+      accused: -0.106392,
+      social: -0.126751,
+      fam_law_enforcement: -0.202306,
+      know_attny: -0.330007,
+      civil_def: -0.385621,
+      fam_accused: -0.415073,
+      military: -0.41575,
+      employed: -0.432281,
+      prior_jury: -0.998007
+    };
+
+    const features = Object.keys(COEFS);
+
+    // Game questions: one per coefficient, using voir dire wording
+    const QUESTIONS = [
+      {
+        featureKey: 'leans_defense',
+        text: 'Do you feel you naturally lean in favor of the defense in criminal cases?'
+      },
+      {
+        featureKey: 'leans_ambi',
+        text: 'Do you feel you have a bias in this type of case, even if you are not sure which side it favors?'
+      },
+      {
+        featureKey: 'moral_hardship',
+        text: 'Would serving on this jury cause you serious moral or emotional hardship?'
+      },
+      {
+        featureKey: 'job_hardship',
+        text: 'Would your job or occupation make it very difficult for you to serve on this jury?'
+      },
+      {
+        featureKey: 'caretaker',
+        text: 'Do you have caretaker responsibilities that would prevent you from serving on this jury?'
+      },
+      {
+        featureKey: 'communication',
+        text: 'Do you have any difficulty hearing, understanding, or communicating that would affect your ability to follow the trial?'
+      },
+      {
+        featureKey: 'medical',
+        text: 'Do you have any medical problems that would prevent you from serving or make serving very difficult?'
+      },
+      {
+        featureKey: 'employed',
+        text: 'Are you currently unemployed?'
+      },
+      {
+        featureKey: 'social',
+        text: 'Do your social or family obligations make it very difficult for you to serve on this jury?'
+      },
+      {
+        featureKey: 'prior_jury',
+        text: 'Have you ever served on a jury before?'
+      },
+      {
+        featureKey: 'crime_victim',
+        text: 'Have you ever been the victim of a crime?'
+      },
+      {
+        featureKey: 'fam_crime_victim',
+        text: 'Has a close friend or family member been the victim of a crime?'
+      },
+      {
+        featureKey: 'accused',
+        text: 'Have you personally ever been accused of being involved in criminal activity?'
+      },
+      {
+        featureKey: 'fam_accused',
+        text: 'Has a close friend or family member ever been accused of being involved in criminal activity?'
+      },
+      {
+        featureKey: 'eyewitness',
+        text: 'Have YOU ever been an eyewitness to a crime?'
+      },
+      {
+        featureKey: 'fam_eyewitness',
+        text: 'Without accounting for yourself, has a close friend or family member ever been an eyewitness to a crime?'
+      },
+      {
+        featureKey: 'military',
+        text: 'Have you ever served in the military?'
+      },
+      {
+        featureKey: 'law_enforcement',
+        text: 'Do you currently work, or have you ever worked, in law enforcement?'
+      },
+      {
+        featureKey: 'fam_law_enforcement',
+        text: 'Is any close friend or family member in law enforcement?'
+      },
+      {
+        featureKey: 'premature_verdict',
+        text: 'Based on what you know so far, do you already have a fixed opinion about the defendant’s guilt or innocence?'
+      },
+      {
+        featureKey: 'premature_guilt',
+        text: 'At this moment, do you believe the defendant is probably guilty?'
+      },
+      {
+        featureKey: 'premature_innocence',
+        text: 'At this moment, do you believe the defendant is probably innocent, regardless of the evidence?'
+      },
+      {
+        featureKey: 'beliefs',
+        text: 'Do you have moral, religious, or conscientious beliefs that would prevent you from sitting in judgment or following the law as given?'
+      },
+      {
+        featureKey: 'other_biases',
+        text: 'Is there any other personal reason or bias that would keep you from being fair and impartial in this case?'
+      },
+      {
+        featureKey: 'innocence',
+        text: 'Would you have difficulty presuming the defendant is innocent until proven guilty?'
+      },
+      {
+        featureKey: 'take_stand',
+        text: 'Would you hold it against the defendant if they chose not to testify?'
+      },
+      {
+        featureKey: 'arrest_is_guilt',
+        text: 'Do you believe that being arrested is, by itself, evidence that someone is guilty?'
+      },
+      {
+        featureKey: 'cant_decide',
+        text: 'Would you have difficulty making a decision as a juror in this case?'
+      },
+      {
+        featureKey: 'cant_decide_evidence',
+        text: 'Would you have difficulty deciding the case based only on the evidence and the law, without outside information?'
+      },
+      {
+        featureKey: 'cant_follow',
+        text: 'Do you think you would have difficulty following the judge’s instructions, even if you personally disagreed with them? For example, if the judge told you to disregard certain evidence, would you have trouble doing that?'
+      },
+      {
+        featureKey: 'know_def',
+        text: 'Do you know, or think you might know, the defendant?'
+      },
+      {
+        featureKey: 'know_vic',
+        text: 'Do you know, or think you might know, the victim in this case?'
+      },
+      {
+        featureKey: 'know_wit',
+        text: 'Do you personally know any of the witnesses who may testify in this case?'
+      },
+      {
+        featureKey: 'know_attny',
+        text: 'Do you personally know any of the attorneys in this case?'
+      },
+      {
+        featureKey: 'civil_witness',
+        text: 'Have you ever testified as a witness in a civil lawsuit?'
+      },
+      {
+        featureKey: 'civil_def',
+        text: 'Have you ever been a defendant in a civil lawsuit?'
+      },
+      {
+        featureKey: 'witness_state',
+        text: 'Have you ever testified as a witness for the state in a criminal case?'
+      },
+      {
+        featureKey: 'prior_info',
+        text: 'Before coming here today, and apart from what we have told you, had you heard or read anything about this case?'
+      },
+      {
+        featureKey: 'death_hesitation',
+        text: 'Do you have reservations about imposing the death penalty in any case?'
+      },
+      {
+        featureKey: 'no_death',
+        text: 'Regardless of the facts, could you never vote to impose the death penalty?'
+      },
+      {
+        featureKey: 'no_life',
+        text: 'Regardless of the facts, could you never vote to impose life in prison?'
+      },
+      {
+        featureKey: 'no_cops',
+        text: 'Are you less likely to believe the testimony of a police officer compared to other witnesses just because they are police?'
+      },
+      {
+        featureKey: 'yes_cops',
+        text: 'Are you more likely to believe the testimony of a police officer compared to other witnesses just because they are police?'
+      },
+      {
+        featureKey: 'legally_disqualified',
+        text: 'Is there any legal reason recognized by the court why you cannot serve on this jury (for example, a serious ongoing illness, an extreme physical or financial hardship, or a permanent condition that would keep you from serving)?'
+      },
+      {
+        featureKey: 'witness_ambi',
+        text: 'Have you ever been a witness in a criminal case?'
+      },
+      {
+        featureKey: 'witness_ambi',
+        text: 'Have you ever been a witness in a criminal case?'
+      }
+    ];
+
+    let currentIndex = 0;
+    const answers = {}; // featureKey -> 0/1 (or undefined if skipped)
+
+    function computeProbability() {
+      let linear = INTERCEPT;
+      const impacts = [];
+      for (const f of features) {
+        const coef = COEFS[f] || 0;
+        const val = answers[f] || 0;
+        linear += coef * val;
+        if (val === 1) impacts.push({ feature: f, coef: coef });
+      }
+      const prob = 1 / (1 + Math.exp(-linear));
+      return { prob, linear, impacts };
+    }
+
+    function renderQuestion() {
+      const total = QUESTIONS.length;
+      const q = QUESTIONS[currentIndex];
+
+      document.getElementById('progressText').textContent = `Question ${currentIndex + 1} of ${total}`;
+      document.getElementById('questionText').textContent = q.text;
+      // Feature hint intentionally hidden from user; no text set.
+
+      const progressPercent = ((currentIndex) / total) * 100;
+      document.getElementById('progressBar').style.width = progressPercent + '%';
+
+      const yesBtn = document.getElementById('btnYes');
+      const noBtn = document.getElementById('btnNo');
+      yesBtn.classList.remove('selected');
+      noBtn.classList.remove('selected');
+
+      const val = answers[q.featureKey];
+      if (val === 1) yesBtn.classList.add('selected');
+      if (val === 0) noBtn.classList.add('selected');
+
+      document.getElementById('btnBack').disabled = currentIndex === 0;
+      document.getElementById('btnNext').textContent = currentIndex === total - 1 ? 'See my odds' : 'Next';
+    }
+
+    function renderResults() {
+      const r = computeProbability();
+      document.getElementById('result').style.display = 'block';
+      document.getElementById('probText').textContent = (r.prob * 100).toFixed(2) + '%';
+
+      const interp = document.getElementById('interpretation');
+      if (r.prob < 0.2) interp.textContent = 'Low dismissal probability: your answers look jury-eligible to this model.';
+      else if (r.prob < 0.5) interp.textContent = 'Moderate dismissal probability: a mix of risk factors and neutral answers.';
+      else if (r.prob < 0.8) interp.textContent = 'High dismissal probability: several answers pushed you toward being struck.';
+      else interp.textContent = 'Very high dismissal probability: many of your answers strongly signal a strike for cause.';
+
+      const impactsDiv = document.getElementById('featureImpacts');
+      impactsDiv.innerHTML = '';
+
+      const sorted = r.impacts.sort((a,b) => Math.abs(b.coef) - Math.abs(a.coef));
+      if (sorted.length === 0) {
+        impactsDiv.textContent = 'You never answered "Yes" to any modeled factor, so the model stays close to the baseline juror.';
+        return;
+      }
+
+      for (let i = 0; i < Math.min(sorted.length, 12); i++) {
+        const it = sorted[i];
+        const row = document.createElement('div');
+        row.className = 'feature-row';
+        const name = document.createElement('div');
+        name.className = 'feature-name';
+        name.textContent = it.feature.replace(/_/g,' ');
+        const impact = document.createElement('div');
+        impact.className = 'feature-impact';
+        impact.textContent = (it.coef >= 0 ? '+' : '') + it.coef.toFixed(3) + ' coef';
+
+        const barWrap = document.createElement('div');
+        barWrap.style.width = '40%';
+        const bar = document.createElement('div');
+        bar.className = 'bar ' + (it.coef < 0 ? 'negative' : '');
+        const magnitude = Math.min(1, Math.abs(it.coef) / 6);
+        bar.style.width = (magnitude * 100) + '%';
+        barWrap.appendChild(bar);
+
+        row.appendChild(name);
+        row.appendChild(barWrap);
+        row.appendChild(impact);
+        impactsDiv.appendChild(row);
+      }
+    }
+
+    document.getElementById('btnYes').addEventListener('click', () => {
+      const q = QUESTIONS[currentIndex];
+      answers[q.featureKey] = 1;
+      renderQuestion();
+    });
+
+    document.getElementById('btnNo').addEventListener('click', () => {
+      const q = QUESTIONS[currentIndex];
+      answers[q.featureKey] = 0;
+      renderQuestion();
+    });
+
+    document.getElementById('btnSkip').addEventListener('click', () => {
+      // leave answer undefined and move on
+      if (currentIndex < QUESTIONS.length - 1) {
+        currentIndex++;
+        renderQuestion();
+      } else {
+        renderResults();
+      }
+    });
+
+    document.getElementById('btnBack').addEventListener('click', () => {
+      if (currentIndex > 0) {
+        currentIndex--;
+        renderQuestion();
+      }
+    });
+
+    document.getElementById('btnNext').addEventListener('click', () => {
+      if (currentIndex < QUESTIONS.length - 1) {
+        currentIndex++;
+        renderQuestion();
+      } else {
+        renderResults();
+      }
+    });
+
+    renderQuestion();
+  </script>
+</body>
+</html>
